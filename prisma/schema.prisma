@@ -1,0 +1,316 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== ПОЛЬЗОВАТЕЛИ ====================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  phone         String?
+  passwordHash  String
+  name          String?
+  role          UserRole  @default(USER)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  cart          Cart?
+  orders        Order[]
+  garageVehicles UserVehicle[]
+  accounts      Account[]
+  sessions      Session[]
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+// NextAuth модели
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ==================== АВТОМОБИЛИ ====================
+
+model VehicleMake {
+  id     String         @id @default(cuid())
+  name   String         @unique
+  slug   String         @unique
+  models VehicleModel[]
+}
+
+model VehicleModel {
+  id      String              @id @default(cuid())
+  name    String
+  slug    String
+  makeId  String
+  make    VehicleMake         @relation(fields: [makeId], references: [id])
+  years   VehicleYear[]
+
+  @@unique([makeId, slug])
+}
+
+model VehicleYear {
+  id              String            @id @default(cuid())
+  year            Int
+  modelId         String
+  model           VehicleModel      @relation(fields: [modelId], references: [id])
+  modifications   VehicleModification[]
+
+  @@unique([modelId, year])
+}
+
+model VehicleModification {
+  id          String   @id @default(cuid())
+  name        String
+  engine      String?
+  yearId      String
+  year        VehicleYear @relation(fields: [yearId], references: [id])
+  products    ProductVehicle[]
+  userVehicles UserVehicle[]
+
+  @@unique([yearId, name])
+}
+
+model UserVehicle {
+  id              String   @id @default(cuid())
+  userId          String
+  modificationId  String
+  nickname        String?
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  modification    VehicleModification @relation(fields: [modificationId], references: [id])
+  createdAt       DateTime @default(now())
+}
+
+// ==================== КАТАЛОГ ====================
+
+model Category {
+  id        String     @id @default(cuid())
+  name      String
+  slug      String     @unique
+  parentId  String?
+  parent    Category?  @relation("CategoryTree", fields: [parentId], references: [id])
+  children  Category[] @relation("CategoryTree")
+  products  Product[]
+  sortOrder Int        @default(0)
+}
+
+model Product {
+  id           String   @id @default(cuid())
+  name         String
+  slug         String   @unique
+  description  String?
+  oemNumber    String
+  crossNumbers String[]
+  brand        String?
+  weight       Float?
+  images       String[]
+  metadata     Json?                    // Доп. атрибуты (для шин: width, height, diameter, season и т.д.)
+  categoryId   String
+  category     Category @relation(fields: [categoryId], references: [id])
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  vehicles     ProductVehicle[]
+  offers       SupplierOffer[]
+  cartItems    CartItem[]
+  orderItems   OrderItem[]
+
+  @@index([oemNumber])
+  @@index([categoryId])
+  @@index([brand])
+}
+
+model ProductVehicle {
+  id              String   @id @default(cuid())
+  productId       String
+  modificationId  String
+  product         Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  modification    VehicleModification @relation(fields: [modificationId], references: [id])
+
+  @@unique([productId, modificationId])
+}
+
+// ==================== ПОСТАВЩИКИ ====================
+
+model Supplier {
+  id          String   @id @default(cuid())
+  name        String
+  code        String   @unique
+  apiType     SupplierApiType
+  apiUrl      String?
+  apiKey      String?
+  isActive    Boolean  @default(true)
+  settings    Json?
+  lastSyncAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  offers      SupplierOffer[]
+}
+
+enum SupplierApiType {
+  REST_API
+  SOAP_API
+  CSV_IMPORT
+  EXCEL_IMPORT
+}
+
+model SupplierOffer {
+  id            String   @id @default(cuid())
+  productId     String
+  supplierId    String
+  price         Float
+  retailPrice   Float
+  quantity      Int
+  deliveryDays  Int      @default(0)
+  warehouse     String?
+  updatedAt     DateTime @updatedAt
+
+  product       Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  supplier      Supplier @relation(fields: [supplierId], references: [id])
+
+  @@unique([productId, supplierId, warehouse])
+  @@index([productId])
+  @@index([supplierId])
+  @@index([price])
+}
+
+// ==================== КОРЗИНА ====================
+
+model Cart {
+  id        String     @id @default(cuid())
+  userId    String     @unique
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     CartItem[]
+  updatedAt DateTime   @updatedAt
+}
+
+model CartItem {
+  id         String  @id @default(cuid())
+  cartId     String
+  productId  String
+  quantity   Int     @default(1)
+  supplierId String?
+
+  cart       Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product    Product @relation(fields: [productId], references: [id])
+
+  @@unique([cartId, productId, supplierId])
+}
+
+// ==================== ЗАКАЗЫ ====================
+
+model Order {
+  id              String      @id @default(cuid())
+  orderNumber     String      @unique
+  userId          String
+  user            User        @relation(fields: [userId], references: [id])
+  status          OrderStatus @default(NEW)
+  totalAmount     Float
+  deliveryMethod  DeliveryMethod
+  deliveryAddress String?
+  deliveryCost    Float       @default(0)
+  trackingNumber  String?
+  customerName    String
+  customerPhone   String
+  customerEmail   String
+  comment         String?
+  paymentId       String?
+  paymentStatus   PaymentStatus @default(PENDING)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  items           OrderItem[]
+}
+
+model OrderItem {
+  id         String  @id @default(cuid())
+  orderId    String
+  productId  String
+  name       String
+  oemNumber  String
+  price      Float
+  quantity   Int
+  supplierId String?
+
+  order      Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product    Product @relation(fields: [productId], references: [id])
+}
+
+enum OrderStatus {
+  NEW
+  CONFIRMED
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  REFUNDED
+}
+
+enum DeliveryMethod {
+  PICKUP
+  COURIER
+  TRANSPORT_COMPANY
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+// ==================== НАЦЕНКИ ====================
+
+model Markup {
+  id         String     @id @default(cuid())
+  type       MarkupType
+  targetId   String?
+  percent    Float
+  isActive   Boolean    @default(true)
+}
+
+enum MarkupType {
+  GLOBAL
+  CATEGORY
+  SUPPLIER
+}
